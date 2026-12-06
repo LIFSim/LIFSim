@@ -69,6 +69,8 @@ function spec = absorptionSpec(wnum, linelist, MM, T, dnuGL, dnuLL, params)
 %   Change 1: Dividing gOver by total FWHM according to Partridge and
 %             Normand, gOver is capital Gamma in https://doi.org/10.1364/AO.34.002645
 %   Change 2: Dividing by speed of light, c, to change gOver from cm to s.
+% 2026-12-06: Vectorised the sum over lines and wavenumbers (same model and
+%             result, much faster). Former version: LIFSim 4.0 commit c9ee4a5.
 
 arguments
     wnum (1,:) double
@@ -120,26 +122,33 @@ gOver = gOver./dnu;
 %%% End change 1
 
 
-spec = double(zeros(1,lwnum));
-
-
-for ln = 1:llines
-    line = linelist{ln};
-
-    DD = abs(wnum-line.nu0-params.dnuSh); % distances of each wavenumber to line(s)
-    xq = DD./res; % convert to number within range, for interpolation
-    withinDistance = rangeLimit>DD; % calc all conditions
-    
-    for wn=1:lwnum
-        if withinDistance(wn) % if distance larger  7 time linewidth then include
-            gamma = interp1(0:lgOver,gOver,xq(wn),'linear', 'extrap');
-            f_B = calcFb(line.jLo, T, params.Z, line.EGr);
-            overlapWeighed = gamma*line.B*f_B*wnum(wn); 
-            spec(wn) = spec(wn) + overlapWeighed;
-        end
-    end
-    
+% Vectorised (2026): all lines and wavenumbers at once, same model as the
+% former loop (one interp1 call per line and wavenumber). The lines are
+% processed in blocks, so the distance matrix stays below about 4e6 elements.
+n = size(linelist,1);
+lnu0 = zeros(1,n); ljLo = lnu0; lEGr = lnu0; lB = lnu0;
+for i = 1:n
+    l = linelist{i};
+    lnu0(i) = l.nu0; ljLo(i) = l.jLo; lEGr(i) = l.EGr; lB(i) = l.B;
 end
+Zt = interp1(params.Z(:,1), params.Z(:,2), T, 'linear', 'extrap');   % as calcFb
+f_B = (2*ljLo+1).*exp(-1.4387863*lEGr/T)/Zt;                        % as calcFb
+const = lB.*f_B;                                                    % 1 x llines
+
+wcol = wnum(:);
+spec = zeros(lwnum,1);
+blk = max(1, floor(4e6/lwnum));
+for l0 = 1:blk:llines
+    ix = l0:min(llines, l0+blk-1);
+    DD = abs(wcol - lnu0(ix) - params.dnuSh);   % lwnum x block: distance of each wavenumber to each line
+    xq = DD./res;                               % position in gOver, for interpolation
+    i0 = min(floor(xq), lgOver-1);              % linear interpolation (and extrapolation), as interp1
+    w = xq - i0;
+    gamma = reshape(gOver(i0+1), size(i0)).*(1-w) + reshape(gOver(i0+2), size(i0)).*w;   % reshape: also right for one line
+    gamma(DD >= rangeLimit) = 0;                % only lines within the range limit
+    spec = spec + gamma*const(ix).';
+end
+spec = (spec.*wcol).';                          % weight with the wavenumber, row as before
 
 
 %%% Start change 2

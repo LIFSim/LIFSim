@@ -57,6 +57,10 @@ function spec = excitationSpec(wnum, linelist, MM, T, dnuGL, dnuLL, params)
 %
 % COPYRIGHT 2024:
 %   EMPI-RF - University of Duisburg-Essen
+%
+% CHANGES:
+% 2026-12-06: Vectorised the sum over lines and wavenumbers (same model and
+%             result, much faster). Former version: LIFSim 4.0 commit c9ee4a5.
 
 arguments
     wnum (:,1) double
@@ -92,25 +96,26 @@ range  = -rangeLimit:res:rangeLimit;
 gOver = overlap(nu0, res, range,  aL, dnuG, params.dnuL, dnuGL, dnuLL);
 
 lgOver = length(gOver)-1;
-spec = double(zeros(lwnum,1));
 
-for ln = 1:llines
-    line = linelist{ln};
+% Vectorised (2026): all lines and wavenumbers at once, same model as the
+% former loop (one interp1 call per line and wavenumber). The lines are
+% processed in blocks, so the distance matrix stays below about 4e6 elements.
+[lnu0, ljLo, lEGr, lB, lK] = lineData(linelist);
+Zt = interp1(params.Z(:,1), params.Z(:,2), T, 'linear', 'extrap');   % as calcFb
+f_B = (2*ljLo+1).*exp(-1.4387863*lEGr/T)/Zt;                        % as calcFb
+const = f_B.*lB.*lK;                                                % 1 x llines
 
-    DD = abs(wnum-line.nu0-params.dnuSh); % distances of each wavenumber to line(ss)
-    xq = DD./res; % convert to number within range, for interpolation
-    withinDistance = rangeLimit>DD; % calc all conditions, if in range limit
-    f_B = calcFb(line.jLo, T, params.Z, line.EGr);
-    const = f_B*line.B*line.emSumTransm/(line.emSum+line.P+line.Q+line.W);
-
-    for wn=1:lwnum
-        if withinDistance(wn) 
-            gamma = interp1(0:lgOver,gOver,xq(wn),'linear', 'extrap');
-            spec(wn) = spec(wn)+gamma*const;
-        end
-    end
-
-
+spec = zeros(lwnum,1);
+blk = max(1, floor(4e6/lwnum));
+for l0 = 1:blk:llines
+    ix = l0:min(llines, l0+blk-1);
+    DD = abs(wnum - lnu0(ix) - params.dnuSh);   % lwnum x block: distance of each wavenumber to each line
+    xq = DD./res;                               % position in gOver, for interpolation
+    i0 = min(floor(xq), lgOver-1);              % linear interpolation (and extrapolation), as interp1
+    w = xq - i0;
+    gamma = reshape(gOver(i0+1), size(i0)).*(1-w) + reshape(gOver(i0+2), size(i0)).*w;   % reshape: also right for one line
+    gamma(DD >= rangeLimit) = 0;                % only lines within the range limit
+    spec = spec + gamma*const(ix).';
 end
 
 
@@ -121,4 +126,16 @@ end
 
 
 
+end
+
+
+function [nu0, jLo, EGr, B, K] = lineData(linelist)
+% Line data as row vectors; K = emSumTransm/(emSum+P+Q+W).
+n = size(linelist,1);
+nu0 = zeros(1,n); jLo = nu0; EGr = nu0; B = nu0; K = nu0;
+for i = 1:n
+    l = linelist{i};
+    nu0(i) = l.nu0; jLo(i) = l.jLo; EGr(i) = l.EGr; B(i) = l.B;
+    K(i) = l.emSumTransm/(l.emSum+l.P+l.Q+l.W);
+end
 end
