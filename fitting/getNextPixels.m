@@ -30,6 +30,11 @@ function nearestPixels = getNextPixels(processed, mask, fetchLen)
 % 
 % COPYRIGHT 2024:
 %   EMPI-RF - University of Duisburg-Essen  
+%
+% CHANGES:
+% 2026-12-06: Bug fix for masks with islands: the start values of an island
+%             now come from the nearest fitted pixel (was: possibly an
+%             unfitted pixel outside the mask, value Inf).
 
 
 nearestPixels = [];
@@ -51,24 +56,25 @@ if ~isempty(x)
     end
 elseif any(toFit(:))
 
-    result = conv2(processed, kernel, 'same');
-    [yy, xx] = find(toFit == 0 & result > 0 & result < 3, ceil(numel(toFit)/2));
-    [tfy, tfx] = find(toFit == true);
+    % Fix (2026-12-06): the remaining mask pixels do not touch the fitted
+    % region (an island in the mask). The start values must come from a
+    % FITTED pixel. The former code took any pixel with toFit == 0, which
+    % includes pixels outside the mask that were never fitted (value Inf),
+    % and the fit then stopped with "+Inf detected in lower bound".
+    % Now: the pair (unfitted mask pixel, fitted pixel) with the smallest
+    % distance.
+    [tfy, tfx] = find(toFit);
+    [py, px] = find(processed);
     minD = Inf;
-    minI = 1;
-    for i = 1:height(yy)
-        d = distEuc(tfy,tfx, yy(i), xx(i));
-        md = min(d);
+    best = [tfy(1) tfx(1) py(1) px(1)];
+    for i = 1:numel(tfy)
+        [md, j] = min(distEuc(tfy(i), tfx(i), py, px));
         if md < minD
-            minI = i;
             minD = md;
+            best = [tfy(i) tfx(i) py(j) px(j)];
         end
     end
-    yy = yy(minI);
-    xx = xx(minI);
-
-    [nearest,d  ] = getNearestPixel(toFit, yy, xx);
-    nearestPixels = [nearest yy xx d]; 
+    nearestPixels = [best minD];
 end
 end
 
