@@ -77,6 +77,11 @@ function [EmSpectra, excitedLines, sumFluor] = ...
 %
 % COPYRIGHT 2024:
 %   EMPI-RF - University of Duisburg-Essen
+%
+% CHANGES:
+% 2026-12-06: Vectorised the interpolation over the emission wavenumbers
+%             (same model and result, faster). Former version: LIFSim 4.0
+%             commit c9ee4a5.
 
 arguments
     laserPos (:,:) double
@@ -186,12 +191,13 @@ for ln = 1:llines
         DD = abs(emWnum-emLine.nu0-em.dnuSh);
         xq = DD./emRes;
 
-        within = rangeLimit>DD;
-        within = find(within);
+        within = find(rangeLimit>DD);
 
-        for wn = within
-            gammaEm = interp1(range, gOverEm, xq(wn), "linear", "extrap");
-            EmSpectra(ln, wn) = EmSpectra(ln, wn) + gammaEm'.*const2;
+        % Vectorised (2026): one interp1 call for all wavenumbers within
+        % the range limit (was one call per wavenumber).
+        if ~isempty(within)
+            gammaEm = interp1(range, gOverEm, xq(within), "linear", "extrap");
+            EmSpectra(ln, within) = EmSpectra(ln, within) + reshape(gammaEm, 1, []).*const2;
         end
     end
 
