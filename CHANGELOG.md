@@ -2,7 +2,7 @@
 
 All notable changes to LIFSim are listed here.
 
-## [4.1.0] - unreleased
+## [4.1.0] - 2026-12-20
 
 ### Changed
 - `excitationSpec`, `absorptionSpec`: the sum over lines and wavenumbers is vectorised (one matrix per block of lines instead of one `interp1` call per line and point). Same model, inputs and outputs; results equal within rounding. Spectrum fits are about 10-50 times faster.
